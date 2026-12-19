@@ -15,6 +15,8 @@ const char* const kStyle =
     "table{border-collapse:collapse;width:100%}td{padding:.3em .5em;border-bottom:1px solid #333}"
     "input,select,button{font-size:1em;padding:.3em}.dim{color:#8a8}.bad{color:#f66}"
     ".letters a{display:inline-block;min-width:1.4em;text-align:center}.letters b{color:#fff}"
+    "td.acts{white-space:nowrap;width:1%}td.acts button{margin:.15em}button.icon{padding:.5em .6em}"
+    "button.icon svg{display:block;width:1.5em;height:1.5em;fill:currentColor}button.del{color:#c22;margin-left:.8em}"
     ".login input{display:block;width:100%;max-width:26em;box-sizing:border-box;margin:.3em 0 1em}";
 
 std::string escape(const std::string& text)
@@ -97,6 +99,18 @@ const char* actionCode(DownloadQueue::Action action)
     case DownloadQueue::Action::Resume: return "resume";
     case DownloadQueue::Action::DownloadNow: return "now";
     case DownloadQueue::Action::Remove: return "remove";
+    }
+    return "";
+}
+
+// Inline SVG: the same on every browser, unlike emoji symbols.
+const char* iconPath(DownloadQueue::Action action)
+{
+    switch (action) {
+    case DownloadQueue::Action::Pause: return "M6 5h4v14H6zM14 5h4v14h-4z";
+    case DownloadQueue::Action::Resume: return "M8 5v14l11-7z";
+    case DownloadQueue::Action::DownloadNow: return "M5 3h14v2H5zM12 7l-7 7h5v7h4v-7h5z";   // to the front
+    case DownloadQueue::Action::Remove: return "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
     }
     return "";
 }
@@ -187,10 +201,15 @@ std::string queue(const QueueView& view)
                 ":</span><br><span class=\"" +
                 (row.failed ? "bad" : "dim") + "\">" + escape(row.status) + "</span>";
         if (row.fraction) html += format("<br><progress value=\"%.3f\"></progress>", *row.fraction);
-        html += "</td><td><form method=\"post\" action=\"/queue/change\">" + hidden("id", std::to_string(row.id.value));
-        for (const QueueAction& a : row.actions)
-            html += std::string("<button name=\"action\" value=\"") + actionCode(a.action) + "\">" + escape(a.label) +
-                    "</button> ";
+        html += "</td><td class=\"acts\"><form method=\"post\" action=\"/queue/change\">" +
+                hidden("id", std::to_string(row.id.value));
+        for (const QueueAction& a : row.actions) {
+            const std::string label = escape(a.label);
+            const char* kind = a.action == DownloadQueue::Action::Remove ? "icon del" : "icon";
+            html += std::string("<button class=\"") + kind + "\" name=\"action\" value=\"" + actionCode(a.action) +
+                    "\" title=\"" + label + "\" aria-label=\"" + label + "\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"" +
+                    iconPath(a.action) + "\"/></svg></button> ";
+        }
         html += "</form></td></tr>";
     }
     html += "</table>";
