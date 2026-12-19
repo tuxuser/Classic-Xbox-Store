@@ -40,6 +40,7 @@ struct ChangeSettings
 {
     Lang::Language language;
     SettingsFile::InstallFormat format;
+    SettingsFile::Connections connections;
     std::optional<bool> proxyOn;   // absent when no proxies are saved
 };
 

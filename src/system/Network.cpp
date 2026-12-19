@@ -51,6 +51,8 @@ bool initialize()
         params.cfgSockDefaultRecvBufsizeInK = 64;    // window per socket (KB)
         params.cfgEnetReceiveQueueLength = 128;      // packets in the network adapter queue
         params.cfgPrivatePoolSizeInPages = 255;      // XNet memory (~1 MB) for many concurrent downloads
+        // Default 64; closed TCP sockets linger, and up to 32 download connections reconnect.
+        params.cfgSockMaxSockets = 96;
         WSADATA wsa;
         if (XNetStartup(&params) == 0 && WSAStartup(MAKEWORD(2, 2), &wsa) == 0)
         {

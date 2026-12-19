@@ -94,9 +94,13 @@ std::variant<Request, Error> settings(const std::string& body)
     const std::optional<std::string> formatCode = WebForm::field(body, "format");
     const std::optional<SettingsFile::InstallFormat> format =
         formatCode ? SettingsFile::parseFormat(*formatCode) : std::nullopt;
+    const std::optional<std::string> connectionsText = WebForm::field(body, "connections");
+    const std::optional<SettingsFile::Connections> connections =
+        connectionsText ? SettingsFile::Connections::parse(*connectionsText) : std::nullopt;
     const std::optional<std::string> proxies = WebForm::field(body, "proxies");
-    if (!language || !format || (proxies && *proxies != "on" && *proxies != "off")) return Error::Invalid;
-    ChangeSettings change{*language, *format, std::nullopt};
+    if (!language || !format || !connections || (proxies && *proxies != "on" && *proxies != "off"))
+        return Error::Invalid;
+    ChangeSettings change{*language, *format, *connections, std::nullopt};
     if (proxies) change.proxyOn = *proxies == "on";
     return Request(change);
 }

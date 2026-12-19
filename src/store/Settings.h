@@ -29,4 +29,9 @@ using InstallFormat = SettingsFile::InstallFormat;
 // Files until changed, then stored.
 InstallFormat installFormat();
 void setInstallFormat(InstallFormat format);
+
+using Connections = SettingsFile::Connections;
+// Connections::standard() until changed, then stored.
+Connections connections();
+void setConnections(Connections connections);
 }

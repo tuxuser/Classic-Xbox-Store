@@ -23,6 +23,7 @@ int s_proxyCount;
 bool s_proxyOn;
 std::optional<unsigned long long> s_lastSearch;   // FILETIME
 std::optional<Settings::InstallFormat> s_installFormat;
+std::optional<Settings::Connections> s_connections;
 
 unsigned long long nowFileTime()
 {
@@ -39,6 +40,7 @@ void save()
     values.language = Lang::current();
     values.lastSearch = s_lastSearch;
     values.installFormat = s_installFormat;
+    values.connections = s_connections;
     const std::string text = SettingsFile::format(values);
     Files::writeDurable(kPath, text.data(), text.size());
 }
@@ -67,6 +69,7 @@ void load()
     s_proxyOn = values.proxyOn;
     s_lastSearch = values.lastSearch;
     s_installFormat = values.installFormat;
+    s_connections = values.connections;
     // Without a stored language the default, English, stays.
     if (values.language) Lang::set(*values.language);
     Log::write("settings: %d proxies (%s)", proxyCount(), proxyOn() ? "on" : "off");
@@ -115,6 +118,17 @@ InstallFormat installFormat()
 void setInstallFormat(InstallFormat format)
 {
     s_installFormat = format;
+    save();
+}
+
+Connections connections()
+{
+    return s_connections.value_or(Connections::standard());
+}
+
+void setConnections(Connections connections)
+{
+    s_connections = connections;
     save();
 }
 

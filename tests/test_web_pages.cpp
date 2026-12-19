@@ -125,6 +125,7 @@ static void settings_signed_in()
     view.loginMessage = "Signed in: player";
     view.language = Lang::Language::Spanish;
     view.format = SettingsFile::InstallFormat::Xiso;
+    view.connections = *SettingsFile::Connections::parse("24");
     view.proxyCount = 4;
     view.proxyOn = true;
     snapshot("settings_signed_in", WebPages::settings(view));
@@ -138,6 +139,7 @@ static void settings_signing_in_elsewhere()
     view.loginMessage = "Signing in to archive.org...";
     view.language = Lang::Language::English;
     view.format = SettingsFile::InstallFormat::Files;
+    view.connections = SettingsFile::Connections::standard();
     view.proxyCount = 2;
     view.proxyOn = false;
     snapshot("settings_signing_in", WebPages::settings(view));
@@ -149,6 +151,7 @@ static void settings_signed_out()
     view.acceptingLogin = false;
     view.language = Lang::Language::English;
     view.format = SettingsFile::InstallFormat::Files;
+    view.connections = SettingsFile::Connections::standard();
     view.proxyCount = 0;
     view.proxyOn = false;
     snapshot("settings_signed_out", WebPages::settings(view));

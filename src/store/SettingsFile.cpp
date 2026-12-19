@@ -45,6 +45,20 @@ std::optional<InstallFormat> parseFormat(const std::string& code)
     return std::nullopt;
 }
 
+std::optional<Connections> Connections::parse(const std::string& text)
+{
+    const std::optional<unsigned long long> number = parseNumber(text);
+    if (!number) return std::nullopt;
+    for (int i = 0; i < kChoiceCount; ++i)
+        if (static_cast<unsigned long long>(kChoices[i]) == *number) return Connections(i);
+    return std::nullopt;
+}
+
+Connections Connections::step(Step direction) const
+{
+    return Connections(direction == Step::Up ? m_index + 1 : m_index - 1);   // the constructor clamps
+}
+
 Values parse(const std::string& text)
 {
     Values values;
@@ -61,6 +75,7 @@ Values parse(const std::string& text)
             if (key == "language") values.language = Lang::fromCode(value.c_str());
             if (key == "proxy_searched") values.lastSearch = parseNumber(value);
             if (key == "install_format") values.installFormat = parseFormat(value);
+            if (key == "connections") values.connections = Connections::parse(value);
         }
         at = end + 1;
     }
@@ -81,6 +96,7 @@ std::string format(const Values& values)
     if (values.lastSearch) text += "proxy_searched=" + std::to_string(*values.lastSearch) + "\r\n";
     if (values.installFormat)
         text += std::string("install_format=") + formatCode(*values.installFormat) + "\r\n";
+    if (values.connections) text += "connections=" + std::to_string(values.connections->count()) + "\r\n";
     return text;
 }
 } // namespace SettingsFile

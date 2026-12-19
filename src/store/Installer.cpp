@@ -4,6 +4,7 @@
 
 #include "XboxXtl.h"
 #include "net/Http.h"
+#include "store/ConnectionPlan.h"
 #include "store/Mirrors.h"
 #include "store/SegmentSchedule.h"
 #include "store/Session.h"
@@ -840,10 +841,9 @@ bool readZipHeader(const std::string& url, Download& d, char* error, int errorSi
 
 const int kSegment = 1024 * 1024;   // size of each request
 // Measured on the console: each connection gives ~0.25 MB/s (64 KB window) and the
-// inflater spent 85-90 % of its time waiting for the network with 8. 16 doubles
-// the share; the disk (3 %) and zlib (<20 %) have room to spare.
-const int kWorkers = 16;            // concurrent connections
-const int kMaxAhead = 32;           // at most this many segments ahead (limited by free memory)
+// inflater spent 85-90 % of its time waiting for the network with 8. The count is
+// chosen in Settings; the disk (3 %) and zlib (<20 %) have room to spare.
+const int kMaxAhead = ConnectionPlan::kMaxAhead;   // slots for segments fetched ahead
 
 struct Fetcher
 {
@@ -1036,16 +1036,15 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     f->base = d.dataStart + d.consumed - (primeBits ? 1 : 0);
     f->end = s_game.size > 0 ? s_game.size : d.dataStart + 16LL * 1024 * 1024 * 1024;
     d.fetchedKB = &f->fetchedKB;
-    // Segments ahead: as many as fit while leaving 12 MB free (64 MB total on the Xbox).
     MEMORYSTATUS memory;
     GlobalMemoryStatus(&memory);
     const int freeMB = static_cast<int>(memory.dwAvailPhys >> 20);
-    int ahead = freeMB - 12 - 8;   // 8 MB: disk buffer, zlib and connections
-    if (ahead > kMaxAhead) ahead = kMaxAhead;
-    if (ahead < kWorkers) ahead = kWorkers;
-    f->schedule = new SegmentSchedule((f->end - f->base + kSegment - 1) / kSegment, ahead);
-    Log::write("install: %d connections, %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
-               kWorkers, kSegment / 1024, ahead, freeMB, f->end);
+    const SettingsFile::Connections chosen = Settings::connections();
+    const ConnectionPlan::Plan plan = ConnectionPlan::plan(chosen, ConnectionPlan::FreeMemory{freeMB});
+    const int workers = plan.connections;
+    f->schedule = new SegmentSchedule((f->end - f->base + kSegment - 1) / kSegment, plan.segmentsAhead);
+    Log::write("install: %d connections (%d chosen), %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
+               workers, chosen.count(), kSegment / 1024, plan.segmentsAhead, freeMB, f->end);
     // Proxies are chosen in the Network view (A searches, Y turns on); here they are only used.
     if (Settings::proxyOn())
         for (int i = 0; i < Settings::proxyCount(); ++i) f->proxies.push_back(Settings::proxyAt(i));
@@ -1055,7 +1054,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         else _snprintf(s_progress.route, sizeof(s_progress.route), tr(Msg::RouteProxies),
                        static_cast<int>(f->proxies.size()), f->proxies[0].c_str());
     }
-    for (int i = 0; i < kWorkers; ++i) {
+    for (int i = 0; i < workers; ++i) {
         InterlockedIncrement(&f->running);
         WorkerStart* startInfo = new WorkerStart{f, i};
         HANDLE h = CreateThread(NULL, 128 * 1024, fetchWorker, startInfo, 0, NULL);

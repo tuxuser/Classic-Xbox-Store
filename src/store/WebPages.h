@@ -110,6 +110,7 @@ struct SettingsView
     std::optional<std::string> loginMessage;   // since the last sign-in started
     Lang::Language language;
     SettingsFile::InstallFormat format;
+    SettingsFile::Connections connections = SettingsFile::Connections::standard();
     int proxyCount;
     bool proxyOn;
 };

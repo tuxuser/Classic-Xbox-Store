@@ -3,7 +3,7 @@ CXX ?= g++
 PYTHON ?= python3
 CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src -Iout/gen
 
-run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule out/test_download_queue out/test_xiso out/test_eta out/test_web_request out/test_web_pages out/test_mirrors
+run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule out/test_download_queue out/test_xiso out/test_eta out/test_web_request out/test_web_pages out/test_mirrors out/test_connection_plan
 	out/test_webform
 	out/test_lang
 	out/test_settings_file
@@ -14,6 +14,7 @@ run: out/test_webform out/test_lang out/test_settings_file out/test_segment_sche
 	out/test_web_request
 	out/test_web_pages
 	out/test_mirrors
+	out/test_connection_plan
 	$(PYTHON) -I test_make_lang.py
 
 out/test_webform: test_webform.cpp ../src/net/WebForm.cpp ../src/net/WebForm.h
@@ -56,6 +57,9 @@ out/test_web_pages: test_web_pages.cpp ../src/store/WebPages.cpp ../src/store/We
 out/test_mirrors: test_mirrors.cpp ../src/store/Mirrors.cpp ../src/store/Mirrors.h
 	mkdir -p out
 	$(CXX) $(CXXFLAGS) -o $@ test_mirrors.cpp ../src/store/Mirrors.cpp
+
+out/test_connection_plan: test_connection_plan.cpp ../src/store/ConnectionPlan.cpp ../src/store/ConnectionPlan.h ../src/store/SettingsFile.cpp ../src/store/SettingsFile.h ../src/ui/Lang.cpp out/gen/LangTable.inc
+	$(CXX) $(CXXFLAGS) -o $@ test_connection_plan.cpp ../src/store/ConnectionPlan.cpp ../src/store/SettingsFile.cpp ../src/ui/Lang.cpp
 
 clean:
 	rm -rf out

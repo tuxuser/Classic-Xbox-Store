@@ -113,23 +113,27 @@ static void changes_an_entry()
 
 static void changes_the_settings()
 {
-    const auto first = parse("POST", "/settings", "language=pt&format=xiso&proxies=on");
+    const auto first = parse("POST", "/settings", "language=pt&format=xiso&connections=32&proxies=on");
     const ChangeSettings* change = as<ChangeSettings>(first);
     CHECK(change);
     if (!change) return;
     CHECK(change->language == Lang::Language::Portuguese);
     CHECK(change->format == SettingsFile::InstallFormat::Xiso);
     CHECK(change->proxyOn == true);
+    CHECK(change->connections.count() == 32);
 
-    const auto second = parse("POST", "/settings", "language=en&format=files");
+    const auto second = parse("POST", "/settings", "language=en&format=files&connections=16");
     change = as<ChangeSettings>(second);
     CHECK(change);
     if (!change) return;
     CHECK(!change->proxyOn);
-    CHECK(as<ChangeSettings>(parse("POST", "/settings", "language=en&format=files&proxies=off"))->proxyOn == false);
-    CHECK(isError(parse("POST", "/settings", "language=xx&format=files"), Error::Invalid));
-    CHECK(isError(parse("POST", "/settings", "language=en&format=zip"), Error::Invalid));
-    CHECK(isError(parse("POST", "/settings", "language=en&format=files&proxies=maybe"), Error::Invalid));
+    CHECK(as<ChangeSettings>(parse("POST", "/settings", "language=en&format=files&connections=16&proxies=off"))->proxyOn ==
+          false);
+    CHECK(isError(parse("POST", "/settings", "language=xx&format=files&connections=16"), Error::Invalid));
+    CHECK(isError(parse("POST", "/settings", "language=en&format=zip&connections=16"), Error::Invalid));
+    CHECK(isError(parse("POST", "/settings", "language=en&format=files&connections=16&proxies=maybe"), Error::Invalid));
+    CHECK(isError(parse("POST", "/settings", "language=en&format=files&connections=5"), Error::Invalid));
+    CHECK(isError(parse("POST", "/settings", "language=en&format=files"), Error::Invalid));
 }
 
 static void exits_to_the_dashboard()

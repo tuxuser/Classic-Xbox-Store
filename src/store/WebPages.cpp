@@ -239,6 +239,12 @@ std::string settings(const SettingsView& view)
         html += option(SettingsFile::formatCode(f),
                        tr(f == SettingsFile::InstallFormat::Xiso ? Msg::FormatXiso : Msg::FormatFiles),
                        f == view.format);
+    html += "</select></p><p>" + escape(tr(Msg::WebConnections)) + " <select name=\"connections\">";
+    for (int i = 0; i < SettingsFile::Connections::kChoiceCount; ++i) {
+        const SettingsFile::Connections c = SettingsFile::Connections::choice(i);
+        const std::string count = std::to_string(c.count());
+        html += option(count, count, c == view.connections);
+    }
     html += "</select></p><p>";
     if (view.proxyCount > 0) {
         html += escape(format(tr(Msg::WebProxies), view.proxyCount)) + " <select name=\"proxies\">" +

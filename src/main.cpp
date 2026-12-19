@@ -1118,6 +1118,10 @@ void drawSettings(const Ui& ui)
     _snprintf(format, sizeof(format), tr(Msg::InstallFormatLine),
               Settings::installFormat() == Settings::InstallFormat::Xiso ? tr(Msg::FormatXiso) : tr(Msg::FormatFiles));
     Gfx::text(Gfx::kBody, format, x, y, kText);
+    y += 26;
+    char connections[128];
+    _snprintf(connections, sizeof(connections), tr(Msg::ConnectionsLine), Settings::connections().count());
+    Gfx::text(Gfx::kBody, connections, x, y, kText);
     y += 34;
     const Session::Login state = Session::loginState();
     if (state != Session::Login::Idle)
@@ -1668,6 +1672,7 @@ WebServer::Response webSettings(const Ui& ui)
     if (login != Session::Login::Idle) view.loginMessage = Session::loginMessageText();
     view.language = Lang::current();
     view.format = Settings::installFormat();
+    view.connections = Settings::connections();
     view.proxyCount = Settings::proxyCount();
     view.proxyOn = Settings::proxyOn();
     return webPage(WebPages::Section::Settings, WebPages::settings(view),
@@ -1678,6 +1683,7 @@ WebServer::Response webChangeSettings(const WebRequest::ChangeSettings& request)
 {
     if (request.language != Lang::current()) Settings::setLanguage(request.language);
     if (request.format != Settings::installFormat()) Settings::setInstallFormat(request.format);
+    if (request.connections != Settings::connections()) Settings::setConnections(request.connections);
     if (request.proxyOn && Settings::proxyCount() > 0 && *request.proxyOn != Settings::proxyOn())
         Settings::setProxyOn(*request.proxyOn);
     return WebServer::Redirect{"/settings"};
@@ -1821,6 +1827,9 @@ void __cdecl main()
                     Settings::setInstallFormat(Settings::installFormat() == Settings::InstallFormat::Xiso
                                                    ? Settings::InstallFormat::Files
                                                    : Settings::InstallFormat::Xiso);
+                if (firstPress & (kUp | kDown))
+                    Settings::setConnections(Settings::connections().step((firstPress & kUp) ? SettingsFile::Step::Up
+                                                                                             : SettingsFile::Step::Down));
                 if (pressed & (kB | kStart)) ui.view = ui.beforeSettings;
             }
             pressed = 0;
