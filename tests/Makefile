@@ -3,7 +3,7 @@ CXX ?= g++
 PYTHON ?= python3
 CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src -Iout/gen
 
-run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule out/test_download_queue out/test_xiso out/test_eta out/test_web_request out/test_web_pages
+run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule out/test_download_queue out/test_xiso out/test_eta out/test_web_request out/test_web_pages out/test_mirrors
 	out/test_webform
 	out/test_lang
 	out/test_settings_file
@@ -13,6 +13,7 @@ run: out/test_webform out/test_lang out/test_settings_file out/test_segment_sche
 	out/test_eta
 	out/test_web_request
 	out/test_web_pages
+	out/test_mirrors
 	$(PYTHON) -I test_make_lang.py
 
 out/test_webform: test_webform.cpp ../src/net/WebForm.cpp ../src/net/WebForm.h
@@ -51,6 +52,10 @@ out/test_web_request: test_web_request.cpp ../src/net/WebRequest.cpp ../src/net/
 
 out/test_web_pages: test_web_pages.cpp ../src/store/WebPages.cpp ../src/store/WebPages.h ../src/net/WebForm.cpp ../src/store/SettingsFile.cpp ../src/ui/Lang.cpp out/gen/LangTable.inc
 	$(CXX) $(CXXFLAGS) -o $@ test_web_pages.cpp ../src/store/WebPages.cpp ../src/net/WebForm.cpp ../src/store/SettingsFile.cpp ../src/ui/Lang.cpp
+
+out/test_mirrors: test_mirrors.cpp ../src/store/Mirrors.cpp ../src/store/Mirrors.h
+	mkdir -p out
+	$(CXX) $(CXXFLAGS) -o $@ test_mirrors.cpp ../src/store/Mirrors.cpp
 
 clean:
 	rm -rf out

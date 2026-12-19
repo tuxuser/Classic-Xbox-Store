@@ -4,6 +4,7 @@
 
 #include "XboxXtl.h"
 #include "net/Http.h"
+#include "store/Mirrors.h"
 #include "store/SegmentSchedule.h"
 #include "store/Session.h"
 #include "store/Settings.h"
@@ -847,7 +848,7 @@ const int kMaxAhead = 32;           // at most this many segments ahead (limited
 struct Fetcher
 {
     std::vector<std::string> proxies;   // from the settings, best first (empty = all direct)
-    std::string url;          // final ZIP URL
+    std::vector<std::string> urls;   // the ZIP on each server, the redirect first
     std::string headers;      // the cookie
     long long base = 0;       // start of the compressed data
     long long end = 0;        // end of the ZIP
@@ -861,6 +862,39 @@ struct Fetcher
     volatile LONG fetchedKB = 0;
     char error[200] = "";
 };
+
+// The ZIP on each of the item's servers, or only the redirect target when
+// archive.org does not list them (the download still works, on one server).
+std::vector<std::string> sourceUrls(const std::string& redirect, const std::string& item)
+{
+    const auto field = [&item](const char* name) -> std::optional<std::string> {
+        const std::string url = "https://archive.org/metadata/" + item + "/" + name;
+        unsigned char* data = nullptr;
+        int length = 0;
+        Http::Response response;
+        char error[128];
+        if (!Http::getToMemory(url.c_str(), nullptr, 16 * 1024, &data, &length, &response, error, sizeof(error))) {
+            Log::write("install: %s: %s", url.c_str(), error);
+            return std::nullopt;
+        }
+        const std::string reply(reinterpret_cast<const char*>(data), length);
+        free(data);
+        return reply;
+    };
+    if (redirect.find(".archive.org/") == std::string::npos) return {redirect};
+    std::optional<std::vector<Mirrors::Server>> servers;
+    std::optional<Mirrors::ItemDir> dir;
+    if (const auto reply = field("workable_servers")) servers = Mirrors::parseServers(*reply);
+    if (servers)
+        if (const auto reply = field("dir")) dir = Mirrors::parseDir(*reply);
+    if (!servers || !dir) {
+        Log::write("install: no server list for %s; using %s only", item.c_str(), redirect.c_str());
+        return {redirect};
+    }
+    std::vector<std::string> urls = Mirrors::urls(redirect, Mirrors::Item{item}, *servers, *dir);
+    for (const std::string& url : urls) Log::write("install: source %s", url.c_str());
+    return urls;
+}
 
 struct WorkerStart
 {
@@ -883,6 +917,7 @@ DWORD WINAPI fetchWorker(void* param)
         proxy = (index / 2) % proxyCount;
         client.setProxy(f.proxies[proxy].c_str());
     }
+    size_t source = index % f.urls.size();
     while (!f.stop && !s_cancel) {
         std::optional<SegmentSchedule::Work> next;
         {
@@ -907,11 +942,18 @@ DWORD WINAPI fetchWorker(void* param)
             return f.schedule->wanted(wantedSegment);
         };
         bool fetched = false;
-        // Proxy failures do not use up the 10 attempts: with several dead proxies
-        // the connection must get to go direct before giving up.
+        // Proxy and server failures do not use up the 10 attempts: with several dead proxies
+        // or servers the connection must get to go direct to the redirect target before giving up.
         for (int attempt = 0; buffer && !f.stop && !s_cancel && stillWanted();) {
-            fetched = client.fetch(f.url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error));
+            fetched = client.fetch(f.urls[source].c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error));
             if (fetched) break;
+            if (source != 0) {
+                // The other server failed: this connection stays on the redirect target from now on.
+                Log::write("install: segment %I64d from %s: %s; connection %d continues on the redirect target",
+                           segment, f.urls[source].c_str(), error, index);
+                source = 0;
+                continue;
+            }
             if (proxy >= 0) {
                 // The proxy failed: this connection continues direct (no other proxy is tried).
                 Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
@@ -987,7 +1029,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     d.startTick = GetTickCount();
 
     Fetcher* f = new Fetcher;
-    f->url = d.dataUrl;
+    f->urls = sourceUrls(d.dataUrl, s_game.collection);
     f->headers = Session::cookieHeader();
     // Resuming with spare bits also requests the previous byte (for inflatePrime).
     const int primeBits = resume ? resume->bits : 0;
