@@ -7,6 +7,7 @@
 #include "store/ConnectionPlan.h"
 #include "store/Mirrors.h"
 #include "store/SegmentSchedule.h"
+#include "store/SourceSpeeds.h"
 #include "store/Session.h"
 #include "store/Settings.h"
 #include "store/Xiso.h"
@@ -849,6 +850,7 @@ struct Fetcher
 {
     std::vector<std::string> proxies;   // from the settings, best first (empty = all direct)
     std::vector<std::string> urls;   // the ZIP on each server, the redirect first
+    std::optional<SourceSpeeds::Table> speeds;   // one entry per URL, under `lock`
     std::string headers;      // the cookie
     long long base = 0;       // start of the compressed data
     long long end = 0;        // end of the ZIP
@@ -920,10 +922,17 @@ DWORD WINAPI fetchWorker(void* param)
     size_t source = index % f.urls.size();
     while (!f.stop && !s_cancel) {
         std::optional<SegmentSchedule::Work> next;
+        size_t chosen = source;
         {
             Guard guard(f.lock);
             if (f.schedule->finished()) break;
             next = f.schedule->next(SegmentSchedule::Tick{GetTickCount()});
+            chosen = f.speeds->choose(SourceSpeeds::Source{source}).index;
+        }
+        if (chosen != source) {
+            Log::write("install: connection %d moves from slow %s to %s", index, f.urls[source].c_str(),
+                       f.urls[chosen].c_str());
+            source = chosen;
         }
         if (!next) {
             Sleep(20);   // far ahead: wait for the inflater
@@ -942,24 +951,45 @@ DWORD WINAPI fetchWorker(void* param)
             return f.schedule->wanted(wantedSegment);
         };
         bool fetched = false;
+        bool retried = false;   // the current source failed once on this segment
         // Proxy and server failures do not use up the 10 attempts: with several dead proxies
         // or servers the connection must get to go direct to the redirect target before giving up.
         for (int attempt = 0; buffer && !f.stop && !s_cancel && stillWanted();) {
-            fetched = client.fetch(f.urls[source].c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error));
-            if (fetched) break;
-            if (source != 0) {
-                // The other server failed: this connection stays on the redirect target from now on.
-                Log::write("install: segment %I64d from %s: %s; connection %d continues on the redirect target",
-                           segment, f.urls[source].c_str(), error, index);
-                source = 0;
+            const DWORD began = GetTickCount();
+            bool reused = false;
+            fetched = client.fetch(f.urls[source].c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error),
+                                   &reused);
+            if (fetched) {
+                // Only direct fetches on an open connection time the server itself.
+                if (reused && !client.connectedViaProxy()) {
+                    Guard guard(f.lock);
+                    f.speeds->record(SourceSpeeds::Source{source}, SourceSpeeds::Millis{GetTickCount() - began},
+                                     SourceSpeeds::Bytes{length});
+                }
+                break;
+            }
+            if (source != 0 && !retried) {
+                retried = true;   // a closed keep-alive connection: try once more on a new one
                 continue;
             }
+            // A proxy is ruled out before the server is blamed for every connection.
             if (proxy >= 0) {
                 // The proxy failed: this connection continues direct (no other proxy is tried).
                 Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
                            f.proxies[proxy].c_str(), error, index);
                 proxy = -1;
                 client.setProxy("");
+                continue;
+            }
+            if (source != 0) {
+                // Failed twice in a row: no connection uses this server again.
+                Log::write("install: segment %I64d from %s: %s; connection %d continues on the redirect target",
+                           segment, f.urls[source].c_str(), error, index);
+                {
+                    Guard guard(f.lock);
+                    f.speeds->drop(SourceSpeeds::Source{source});
+                }
+                source = 0;
                 continue;
             }
             ++attempt;
@@ -1030,6 +1060,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
 
     Fetcher* f = new Fetcher;
     f->urls = sourceUrls(d.dataUrl, s_game.collection);
+    f->speeds.emplace(f->urls.size());
     f->headers = Session::cookieHeader();
     // Resuming with spare bits also requests the previous byte (for inflatePrime).
     const int primeBits = resume ? resume->bits : 0;

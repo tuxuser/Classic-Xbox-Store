@@ -702,9 +702,10 @@ void RangeClient::close()
 }
 
 bool RangeClient::fetch(const char* url, const char* extraHeaders, long long start, int length, unsigned char* out,
-                        char* error, int errorSize)
+                        char* error, int errorSize, bool* reused)
 {
     error[0] = 0;
+    if (reused) *reused = false;
     Url target;
     if (!parseUrl(url, &target))
     {
@@ -713,6 +714,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     }
     if (m_connection && (strcmp(m_host, target.host) != 0 || m_port != target.port || m_secure != target.secure))
         close();
+    if (reused) *reused = m_connection != nullptr;
     if (!m_connection)
     {
         Connection* c = new Connection;

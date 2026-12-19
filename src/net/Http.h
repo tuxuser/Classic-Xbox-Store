@@ -31,9 +31,10 @@ class RangeClient
 public:
     ~RangeClient();
     // Fetches [start, start + length) into `out`. False on failure (the
-    // connection is closed and the next call reconnects).
+    // connection is closed and the next call reconnects). `reused`: whether
+    // the connection was already open, so the time excludes its setup.
     bool fetch(const char* url, const char* extraHeaders, long long start, int length, unsigned char* out,
-               char* error, int errorSize);
+               char* error, int errorSize, bool* reused = nullptr);
     void close();
     // Route for its requests: "ip:port" of a proxy, or "" for direct.
     // If the proxy does not open the tunnel, this connection goes direct.
