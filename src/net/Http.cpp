@@ -47,7 +47,26 @@ bool s_tlsReady;
 mbedtls_entropy_context s_entropy;
 mbedtls_ctr_drbg_context s_drbg;
 mbedtls_x509_crt s_roots;
-mbedtls_ssl_config s_config;
+mbedtls_ssl_config s_config;        // every suite mbedTLS offers
+mbedtls_ssl_config s_chachaConfig;  // ChaCha20-Poly1305 only, tried first
+
+// Measured on the console: AES-128-GCM decrypts 0.56 MB/s, ChaCha20-Poly1305
+// 7.1 MB/s. archive.org prefers AES-GCM whenever it is offered, so the first
+// attempt offers nothing else.
+const int kChachaSuites[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+                             MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, 0};
+
+int configure(mbedtls_ssl_config& config)
+{
+    mbedtls_ssl_config_init(&config);
+    const int ret = mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                                MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) return ret;
+    mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&config, &s_roots, nullptr);
+    mbedtls_ssl_conf_rng(&config, mbedtls_ctr_drbg_random, &s_drbg);
+    return 0;
+}
 
 bool tlsInit(char* error, int errorSize)
 {
@@ -58,19 +77,17 @@ bool tlsInit(char* error, int errorSize)
         mbedtls_entropy_init(&s_entropy);
         mbedtls_ctr_drbg_init(&s_drbg);
         mbedtls_x509_crt_init(&s_roots);
-        mbedtls_ssl_config_init(&s_config);
         static const unsigned char kPersonal[] = "ClassicXboxStore";
         int ret = mbedtls_ctr_drbg_seed(&s_drbg, mbedtls_entropy_func, &s_entropy, kPersonal, sizeof(kPersonal));
         if (ret == 0)
             ret = mbedtls_x509_crt_parse(&s_roots, kRootCerts, kRootCerts_size + 1);   // + the trailing 0
         if (ret == 0)
-            ret = mbedtls_ssl_config_defaults(&s_config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                              MBEDTLS_SSL_PRESET_DEFAULT);
+            ret = configure(s_config);
+        if (ret == 0)
+            ret = configure(s_chachaConfig);
         if (ret == 0)
         {
-            mbedtls_ssl_conf_authmode(&s_config, MBEDTLS_SSL_VERIFY_REQUIRED);
-            mbedtls_ssl_conf_ca_chain(&s_config, &s_roots, nullptr);
-            mbedtls_ssl_conf_rng(&s_config, mbedtls_ctr_drbg_random, &s_drbg);
+            mbedtls_ssl_conf_ciphersuites(&s_chachaConfig, kChachaSuites);
             s_tlsReady = true;
         }
         else
@@ -249,7 +266,7 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
 
 // Empty or null `proxyHost`: direct. A proxy is used only for encrypted connections.
 bool open(Connection& c, const Url& url, char* error, int errorSize, const char* proxyHost = nullptr,
-          int proxyPort = 0, bool* viaProxy = nullptr)
+          int proxyPort = 0, bool* viaProxy = nullptr, bool chacha = true)
 {
     const DWORD start = GetTickCount();
     if (viaProxy) *viaProxy = false;
@@ -289,7 +306,7 @@ connected:
 
     mbedtls_ssl_init(&c.ssl);
     c.secure = true;
-    int ret = mbedtls_ssl_setup(&c.ssl, &s_config);
+    int ret = mbedtls_ssl_setup(&c.ssl, chacha ? &s_chachaConfig : &s_config);
     if (ret == 0)
         ret = mbedtls_ssl_set_hostname(&c.ssl, url.host);
     if (ret == 0)
@@ -298,6 +315,18 @@ connected:
         do
             ret = mbedtls_ssl_handshake(&c.ssl);
         while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
+    }
+    // How a server without ChaCha20 refuses; a timeout is not retried.
+    const bool refused = ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE || ret == MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE ||
+                         ret == MBEDTLS_ERR_SSL_CONN_EOF;
+    if (chacha && refused)
+    {
+        Log::write("http: %s refused ChaCha20 (-0x%04x); retrying with every suite", url.host, -ret);
+        mbedtls_ssl_free(&c.ssl);
+        c.secure = false;
+        Network::tcpClose(c.socket);
+        c.socket = Network::kInvalidSocket;
+        return open(c, url, error, errorSize, proxyHost, proxyPort, viaProxy, false);
     }
     if (ret != 0)
     {
