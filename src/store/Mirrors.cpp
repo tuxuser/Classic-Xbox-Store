@@ -1,5 +1,8 @@
 #include "store/Mirrors.h"
 
+#include <algorithm>
+#include <cctype>
+
 namespace
 {
 struct Reader
@@ -94,7 +97,7 @@ std::vector<std::string> urls(const std::string& redirect, const Item& item, con
                               const ItemDir& dir)
 {
     std::vector<std::string> out{redirect};
-    // The redirect is "https://<host>/<n>/items/<item>/<file>"; <n> differs between servers.
+    // The redirect is "http(s)://<host>/<n>/items/<item>/<file>"; <n> differs between servers.
     const size_t scheme = redirect.find("://");
     if (scheme == std::string::npos) return out;
     const size_t pathStart = redirect.find('/', scheme + 3);
@@ -105,7 +108,23 @@ std::vector<std::string> urls(const std::string& redirect, const Item& item, con
     const std::string redirectHost = redirect.substr(scheme + 3, pathStart - scheme - 3);
     const std::string file = redirect.substr(itemAt + marker.size() - 1);   // "/<file>"
     for (const Server& server : servers)
-        if (server.host != redirectHost) out.push_back("https://" + server.host + dir.path + file);
+        if (server.host != redirectHost) out.push_back("http://" + server.host + dir.path + file);
     return out;
+}
+
+std::optional<std::string> secureFallback(const std::string& url, const std::string& location)
+{
+    const std::string plain = "http://";
+    if (url.compare(0, plain.size(), plain) != 0) return std::nullopt;
+    if (location != "https://" + url.substr(plain.size())) return std::nullopt;
+    return location;
+}
+
+bool secure(const std::string& url)
+{
+    const std::string_view scheme = "https://";
+    return url.size() >= scheme.size() &&
+           std::equal(scheme.begin(), scheme.end(), url.begin(),
+                      [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
 }
 }

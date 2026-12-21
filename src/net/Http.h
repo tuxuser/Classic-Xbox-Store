@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+#include <string>
+
 // Minimal HTTP/HTTPS client: GET with redirects, chunked or Content-Length
 // bodies. HTTPS through mbedTLS (TLS 1.2), with the certificate chain checked
 // against the roots in assets/certs/roots.pem.
@@ -33,8 +36,9 @@ public:
     // Fetches [start, start + length) into `out`. False on failure (the
     // connection is closed and the next call reconnects). `reused`: whether
     // the connection was already open, so the time excludes its setup.
+    // `movedTo`: the Location of a redirect answer, which is not followed.
     bool fetch(const char* url, const char* extraHeaders, long long start, int length, unsigned char* out,
-               char* error, int errorSize, bool* reused = nullptr);
+               char* error, int errorSize, bool* reused = nullptr, std::optional<std::string>* movedTo = nullptr);
     void close();
     // Route for its requests: "ip:port" of a proxy, or "" for direct.
     // If the proxy does not open the tunnel, this connection goes direct.

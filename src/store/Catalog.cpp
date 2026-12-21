@@ -300,6 +300,6 @@ std::string urlEncode(const std::string& text)
 
 std::string downloadUrl(const Game& game)
 {
-    return "https://archive.org/download/" + game.collection + "/" + urlEncode(game.file);
+    return "http://archive.org/download/" + game.collection + "/" + urlEncode(game.file);
 }
 } // namespace Catalog

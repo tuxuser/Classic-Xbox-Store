@@ -28,7 +28,14 @@ struct ItemDir
 std::optional<std::vector<Server>> parseServers(std::string_view reply);
 std::optional<ItemDir> parseDir(std::string_view reply);
 
-// The file at `redirect` on every server: `redirect` first, then each other server.
+// The file at `redirect` on every server: `redirect` first, then each other
+// server over plain HTTP.
 std::vector<std::string> urls(const std::string& redirect, const Item& item, const std::vector<Server>& servers,
                               const ItemDir& dir);
+
+bool secure(const std::string& url);   // an "https://" URL
+
+// `location` when it is `url` with "http" changed to "https": a server that
+// does not serve plain HTTP.
+std::optional<std::string> secureFallback(const std::string& url, const std::string& location);
 }

@@ -702,10 +702,11 @@ void RangeClient::close()
 }
 
 bool RangeClient::fetch(const char* url, const char* extraHeaders, long long start, int length, unsigned char* out,
-                        char* error, int errorSize, bool* reused)
+                        char* error, int errorSize, bool* reused, std::optional<std::string>* movedTo)
 {
     error[0] = 0;
     if (reused) *reused = false;
+    if (movedTo) movedTo->reset();
     Url target;
     if (!parseUrl(url, &target))
     {
@@ -761,6 +762,12 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     const long long contentLength = value[0] ? strtoll(value, NULL, 10) : -1;
     header(head.data(), "Connection", value, sizeof(value));
     const bool closeAfter = _stricmp(value, "close") == 0;
+    if (movedTo && (status == 301 || status == 302 || status == 307 || status == 308))
+    {
+        char location[512];
+        header(head.data(), "Location", location, sizeof(location));
+        if (location[0]) *movedTo = std::string(location);
+    }
     if (status != 206 || contentLength != length)
     {
         _snprintf(error, errorSize, tr(Msg::HttpLengthMismatch), target.host, status, contentLength,

@@ -53,8 +53,8 @@ static void lists_the_redirect_first_then_each_other_server()
                                     {"/17/items/microsoft_xbox_p"});
     CHECK(urls.size() == 3);
     CHECK(urls[0] == redirect);
-    CHECK(urls[1] == std::string("https://ia800602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
-    CHECK(urls[2] == std::string("https://ia600602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
+    CHECK(urls[1] == std::string("http://ia800602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
+    CHECK(urls[2] == std::string("http://ia600602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
 }
 
 // The session cookie goes to every server: only archive.org hosts are accepted.
@@ -73,7 +73,7 @@ static void finds_the_item_after_items_in_the_path()
     const auto urls = Mirrors::urls("https://dn1.ca.archive.org/17/items/17/sub/f.zip", item,
                                     {{"ia2.us.archive.org"}}, {"/3/items/17"});
     CHECK(urls.size() == 2);
-    CHECK(urls[1] == "https://ia2.us.archive.org/3/items/17/sub/f.zip");
+    CHECK(urls[1] == "http://ia2.us.archive.org/3/items/17/sub/f.zip");
 }
 
 static void skips_the_server_the_redirect_chose()
@@ -83,7 +83,7 @@ static void skips_the_server_the_redirect_chose()
                                     {"/17/items/microsoft_xbox_p"});
     CHECK(urls.size() == 2);
     CHECK(urls[0] == redirect);
-    CHECK(urls[1] == std::string("https://ia600602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
+    CHECK(urls[1] == std::string("http://ia600602.us.archive.org/17/items/microsoft_xbox_p/") + kFile);
 }
 
 static void keeps_only_the_redirect_when_the_item_is_not_in_its_path()
@@ -92,6 +92,27 @@ static void keeps_only_the_redirect_when_the_item_is_not_in_its_path()
     const auto urls = Mirrors::urls(redirect, kItem, {{"ia800602.us.archive.org"}}, {"/17/items/microsoft_xbox_p"});
     CHECK(urls.size() == 1);
     CHECK(urls[0] == redirect);
+}
+
+// Some servers answer plain HTTP with a redirect to the same URL over HTTPS.
+static void falls_back_to_https_only_for_the_same_url()
+{
+    const std::string url = std::string("http://dn720702.ca.archive.org/0/items/microsoft_xbox_p/") + kFile;
+    const std::string secure = std::string("https://dn720702.ca.archive.org/0/items/microsoft_xbox_p/") + kFile;
+    CHECK(Mirrors::secureFallback(url, secure) == secure);
+    CHECK(!Mirrors::secureFallback(url, std::string("https://evil.example/0/items/microsoft_xbox_p/") + kFile));
+    CHECK(!Mirrors::secureFallback(url, url));
+    CHECK(!Mirrors::secureFallback(secure, secure));
+    CHECK(!Mirrors::secureFallback(url, ""));
+}
+
+// Proxies carry only HTTPS.
+static void tells_https_from_http()
+{
+    CHECK(Mirrors::secure("https://ia2.us.archive.org/3/items/17/f.zip"));
+    CHECK(Mirrors::secure("HTTPS://ia2.us.archive.org/f.zip"));
+    CHECK(!Mirrors::secure("http://ia2.us.archive.org/3/items/17/f.zip"));
+    CHECK(!Mirrors::secure("https:"));
 }
 
 int main()
@@ -103,6 +124,8 @@ int main()
     accepts_only_archive_org_servers();
     finds_the_item_after_items_in_the_path();
     keeps_only_the_redirect_when_the_item_is_not_in_its_path();
+    falls_back_to_https_only_for_the_same_url();
+    tells_https_from_http();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("test_mirrors: ok\n");
     return failures ? 1 : 0;

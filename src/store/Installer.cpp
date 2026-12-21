@@ -849,7 +849,7 @@ const int kMaxAhead = ConnectionPlan::kMaxAhead;   // slots for segments fetched
 struct Fetcher
 {
     std::vector<std::string> proxies;   // from the settings, best first (empty = all direct)
-    std::vector<std::string> urls;   // the ZIP on each server, the redirect first
+    std::vector<std::string> urls;   // the ZIP on each server, the redirect first; under `lock`
     std::optional<SourceSpeeds::Table> speeds;   // one entry per URL, under `lock`
     std::string headers;      // the cookie
     long long base = 0;       // start of the compressed data
@@ -913,6 +913,7 @@ DWORD WINAPI fetchWorker(void* param)
     Http::RangeClient client;
     // With proxies: even connections use them (spread over the list), odd ones
     // go direct. The routes add up, and if the proxies fail only half is lost.
+    // Requests to plain HTTP servers always go direct.
     const int proxyCount = static_cast<int>(f.proxies.size());
     int proxy = -1;   // index in the list, or -1 = direct
     if (proxyCount > 0 && index % 2 == 0) {
@@ -922,17 +923,16 @@ DWORD WINAPI fetchWorker(void* param)
     size_t source = index % f.urls.size();
     while (!f.stop && !s_cancel) {
         std::optional<SegmentSchedule::Work> next;
-        size_t chosen = source;
         {
             Guard guard(f.lock);
             if (f.schedule->finished()) break;
             next = f.schedule->next(SegmentSchedule::Tick{GetTickCount()});
-            chosen = f.speeds->choose(SourceSpeeds::Source{source}).index;
-        }
-        if (chosen != source) {
-            Log::write("install: connection %d moves from slow %s to %s", index, f.urls[source].c_str(),
-                       f.urls[chosen].c_str());
-            source = chosen;
+            const size_t chosen = f.speeds->choose(SourceSpeeds::Source{source}).index;
+            if (chosen != source) {
+                Log::write("install: connection %d moves from slow %s to %s", index, f.urls[source].c_str(),
+                           f.urls[chosen].c_str());
+                source = chosen;
+            }
         }
         if (!next) {
             Sleep(20);   // far ahead: wait for the inflater
@@ -955,10 +955,16 @@ DWORD WINAPI fetchWorker(void* param)
         // Proxy and server failures do not use up the 10 attempts: with several dead proxies
         // or servers the connection must get to go direct to the redirect target before giving up.
         for (int attempt = 0; buffer && !f.stop && !s_cancel && stillWanted();) {
+            std::string url;
+            {
+                Guard guard(f.lock);
+                url = f.urls[source];
+            }
             const DWORD began = GetTickCount();
             bool reused = false;
-            fetched = client.fetch(f.urls[source].c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error),
-                                   &reused);
+            std::optional<std::string> movedTo;
+            fetched = client.fetch(url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error), &reused,
+                                   &movedTo);
             if (fetched) {
                 // Only direct fetches on an open connection time the server itself.
                 if (reused && !client.connectedViaProxy()) {
@@ -968,12 +974,19 @@ DWORD WINAPI fetchWorker(void* param)
                 }
                 break;
             }
+            if (movedTo)
+                if (const auto secure = Mirrors::secureFallback(url, *movedTo)) {
+                    Log::write("install: %s does not serve plain HTTP; using %s", url.c_str(), secure->c_str());
+                    Guard guard(f.lock);
+                    f.urls[source] = *secure;
+                    continue;
+                }
             if (source != 0 && !retried) {
                 retried = true;   // a closed keep-alive connection: try once more on a new one
                 continue;
             }
             // A proxy is ruled out before the server is blamed for every connection.
-            if (proxy >= 0) {
+            if (proxy >= 0 && Mirrors::secure(url)) {
                 // The proxy failed: this connection continues direct (no other proxy is tried).
                 Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
                            f.proxies[proxy].c_str(), error, index);
@@ -984,7 +997,7 @@ DWORD WINAPI fetchWorker(void* param)
             if (source != 0) {
                 // Failed twice in a row: no connection uses this server again.
                 Log::write("install: segment %I64d from %s: %s; connection %d continues on the redirect target",
-                           segment, f.urls[source].c_str(), error, index);
+                           segment, url.c_str(), error, index);
                 {
                     Guard guard(f.lock);
                     f.speeds->drop(SourceSpeeds::Source{source});
@@ -1077,7 +1090,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     Log::write("install: %d connections (%d chosen), %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
                workers, chosen.count(), kSegment / 1024, plan.segmentsAhead, freeMB, f->end);
     // Proxies are chosen in the Network view (A searches, Y turns on); here they are only used.
-    if (Settings::proxyOn())
+    if (Settings::proxyOn() && std::any_of(f->urls.begin(), f->urls.end(), Mirrors::secure))
         for (int i = 0; i < Settings::proxyCount(); ++i) f->proxies.push_back(Settings::proxyAt(i));
     {
         Guard guard(s_lock);
