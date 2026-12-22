@@ -19,8 +19,8 @@ struct EntryId
     bool operator==(EntryId other) const { return value == other.value; }
 };
 
-// Pausing: asked to pause; the installer is still stopping.
-enum class State { Waiting, Active, Pausing, Paused, Failed };
+// Pausing: the queue was paused while it ran; the installer is still stopping.
+enum class State { Waiting, Active, Pausing, Failed };
 
 struct Entry
 {
@@ -42,7 +42,7 @@ enum class Effect {
 enum class Outcome { Done, Cancelled, Paused };
 
 // What the user can do to an entry, offered in this order by actions().
-enum class Action { Pause, Resume, DownloadNow, Remove };
+enum class Action { Retry, DownloadNow, Remove };
 std::vector<Action> actions(State state);
 
 struct Parsed;
@@ -59,13 +59,16 @@ class Queue
 public:
     // None when the same ZIP is already queued.
     std::optional<EntryId> add(const Catalog::Game& game, char drive);
-    Effect pause(EntryId id);
-    // Puts a paused or failed entry back in line. False if there is nothing to resume.
-    bool resume(EntryId id);
+    // Stops the running entry, keeping its data, and starts nothing until resume().
+    Effect pause();
+    void resume();
+    bool paused() const { return m_paused; }
+    // Puts a failed entry back in line. False if it has not failed.
+    bool retry(EntryId id);
     Effect remove(EntryId id);
-    // Moves the entry right behind the running one and wakes it if paused or failed.
+    // Moves the entry right behind the running one and retries it if failed.
     bool downloadNow(EntryId id);
-    // Marks the first waiting entry active, unless one is running.
+    // Marks the first waiting entry active, unless one is running or the queue is paused.
     std::optional<EntryId> startNext();
     // The installer stopped. For an entry removed meanwhile, the kept data must go.
     Effect finish(EntryId id, Outcome outcome);
@@ -75,8 +78,8 @@ public:
     const Entry* find(EntryId id) const;
     Pending pending() const;
 
-    // The running entry is saved first, as waiting (paused if pausing): it continues
-    // first after a restart.
+    // The running entry, or the one a pause stopped, is saved first, as waiting: it
+    // continues first after a restart.
     std::string format() const;
     // None for an unknown format.
     static std::optional<Parsed> parse(const std::string& text);
@@ -84,9 +87,13 @@ public:
 private:
     Entry* lookup(EntryId id);
     std::vector<Entry>::iterator position(EntryId id);
+    // The running entry, or the one a pause stopped: entries moved to the front go behind it.
+    bool leads(const Entry& e) const;
 
     std::vector<Entry> m_entries;
     uint32_t m_nextId = 1;
+    bool m_paused = false;
+    std::optional<EntryId> m_stopped;   // stopped by pause(): it continues first
 };
 
 struct Parsed

@@ -47,8 +47,7 @@ bool isLocalPath(const std::string& path)
 std::optional<DownloadQueue::Action> parseAction(const std::optional<std::string>& text)
 {
     if (!text) return std::nullopt;
-    if (*text == "pause") return DownloadQueue::Action::Pause;
-    if (*text == "resume") return DownloadQueue::Action::Resume;
+    if (*text == "retry") return DownloadQueue::Action::Retry;
     if (*text == "now") return DownloadQueue::Action::DownloadNow;
     if (*text == "remove") return DownloadQueue::Action::Remove;
     return std::nullopt;
@@ -120,6 +119,8 @@ std::variant<Request, Error> parse(const std::string& method, const std::string&
     } else if (method == "POST") {
         if (file == "/queue/add") return add(body);
         if (file == "/queue/change") return change(body);
+        if (file == "/queue/pause") return Request(PauseQueue{true});
+        if (file == "/queue/resume") return Request(PauseQueue{false});
         if (file == "/settings") return settings(body);
         if (file == "/exit") return Request(ExitToDashboard{});
         if (file == "/login") return Request(Login{});

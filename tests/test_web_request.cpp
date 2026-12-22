@@ -93,22 +93,30 @@ static void rejects_malformed_additions()
 
 static void changes_an_entry()
 {
-    const auto parsed = parse("POST", "/queue/change", "id=12&action=pause");
+    const auto parsed = parse("POST", "/queue/change", "id=12&action=retry");
     const ChangeEntry* change = as<ChangeEntry>(parsed);
     CHECK(change);
     if (!change) return;
     CHECK(change->id == DownloadQueue::EntryId{12});
-    CHECK(change->action == DownloadQueue::Action::Pause);
-    CHECK(as<ChangeEntry>(parse("POST", "/queue/change", "id=1&action=resume"))->action ==
-          DownloadQueue::Action::Resume);
+    CHECK(change->action == DownloadQueue::Action::Retry);
     CHECK(as<ChangeEntry>(parse("POST", "/queue/change", "id=1&action=now"))->action ==
           DownloadQueue::Action::DownloadNow);
     CHECK(as<ChangeEntry>(parse("POST", "/queue/change", "id=1&action=remove"))->action ==
           DownloadQueue::Action::Remove);
     CHECK(isError(parse("POST", "/queue/change", "id=1&action=explode"), Error::Invalid));
-    CHECK(isError(parse("POST", "/queue/change", "id=-1&action=pause"), Error::Invalid));
-    CHECK(isError(parse("POST", "/queue/change", "id=99999999999&action=pause"), Error::Invalid));
-    CHECK(isError(parse("POST", "/queue/change", "action=pause"), Error::Invalid));
+    CHECK(isError(parse("POST", "/queue/change", "id=1&action=pause"), Error::Invalid));
+    CHECK(isError(parse("POST", "/queue/change", "id=-1&action=retry"), Error::Invalid));
+    CHECK(isError(parse("POST", "/queue/change", "id=99999999999&action=retry"), Error::Invalid));
+    CHECK(isError(parse("POST", "/queue/change", "action=retry"), Error::Invalid));
+}
+
+static void pauses_and_resumes_the_queue()
+{
+    const auto pause = parse("POST", "/queue/pause", "");
+    CHECK(as<PauseQueue>(pause) && as<PauseQueue>(pause)->paused);
+    const auto resume = parse("POST", "/queue/resume", "");
+    CHECK(as<PauseQueue>(resume) && !as<PauseQueue>(resume)->paused);
+    CHECK(isError(parse("GET", "/queue/pause", ""), Error::NotFound));
 }
 
 static void changes_the_settings()
@@ -154,6 +162,7 @@ int main()
     rejects_unsafe_return_paths();
     rejects_malformed_additions();
     changes_an_entry();
+    pauses_and_resumes_the_queue();
     changes_the_settings();
     exits_to_the_dashboard();
     signs_in();

@@ -36,6 +36,11 @@ struct ChangeEntry
     DownloadQueue::Action action;
 };
 
+struct PauseQueue
+{
+    bool paused;   // false: resume
+};
+
 struct ChangeSettings
 {
     Lang::Language language;
@@ -52,7 +57,7 @@ struct ExitToDashboard {};
 struct Login {};
 
 using Request = std::variant<ShowCatalog, ShowQueue, ShowInstalled, ShowSettings, ShowLog, AddToQueue, ChangeEntry,
-                             ChangeSettings, ExitToDashboard, Login>;
+                             PauseQueue, ChangeSettings, ExitToDashboard, Login>;
 
 enum class Error { NotFound, Invalid };
 

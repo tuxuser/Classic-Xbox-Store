@@ -49,7 +49,7 @@ const float kMargin = 32;
 
 enum : unsigned {
     kUp = 1, kDown = 2, kA = 4, kB = 8, kX = 16, kLeft = 32, kRight = 64, kY = 128, kPageUp = 256, kPageDown = 512,
-    kStart = 1024, kBack = 2048,
+    kStart = 1024, kBack = 2048, kWhite = 4096,
 };
 
 HANDLE g_pads[4];
@@ -84,6 +84,7 @@ unsigned readButtons()
         if (g.bAnalogButtons[XINPUT_GAMEPAD_RIGHT_TRIGGER] > 60) bits |= kPageDown;
         if (g.wButtons & XINPUT_GAMEPAD_START) bits |= kStart;
         if (g.wButtons & XINPUT_GAMEPAD_BACK) bits |= kBack;
+        if (g.bAnalogButtons[XINPUT_GAMEPAD_WHITE] > 30) bits |= kWhite;
     }
     return bits;
 }
@@ -683,6 +684,8 @@ std::string queueStatus()
     };
     if (shortProgress(p, part, sizeof(part))) {
         add(part);
+    } else if (pending.games > 0 && g_queue.paused()) {
+        add(tr(Msg::Paused));
     } else if (pending.games > 0 && !Session::loggedIn()) {
         add(tr(Msg::QueueWaitsForSignIn));
     }
@@ -795,8 +798,10 @@ void drawFooter(const Ui& ui, const char* left)
             if (ui.installed.selected < count && !games[ui.installed.selected].image)
                 x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOpen));
         }
-        if (ui.view == View::Queue && !g_queue.entries().empty())
+        if (ui.view == View::Queue && !g_queue.entries().empty()) {
             x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOptions));
+            x = hint(x, y, "White", 0xFF707070, g_queue.paused() ? tr(Msg::HintResume) : tr(Msg::HintPause));
+        }
         x = hint(x, y, "Y", 0xFFE0B419,
                  ui.view == View::Store ? tr(Msg::HintInstalled)
                  : ui.view == View::Installed ? tr(Msg::HintQueue)
@@ -1220,13 +1225,10 @@ void entryStatus(const DownloadQueue::Entry& e, const Installer::Progress& p, ch
     *color = kTextDim;
     switch (e.state) {
     case DownloadQueue::State::Waiting:
-        _snprintf(out, size, "%s", tr(Msg::QueueWaiting));
+        _snprintf(out, size, "%s", g_queue.paused() ? tr(Msg::Paused) : tr(Msg::QueueWaiting));
         break;
     case DownloadQueue::State::Pausing:
         _snprintf(out, size, "%s", tr(Msg::QueuePausing));
-        break;
-    case DownloadQueue::State::Paused:
-        _snprintf(out, size, "%s", tr(Msg::Paused));
         break;
     case DownloadQueue::State::Failed:
         _snprintf(out, size, "%s", e.failure.value_or("").c_str());
@@ -1317,9 +1319,7 @@ void drawQueue(Ui& ui, const Installer::Progress& p, DWORD now)
 const char* actionName(const DownloadQueue::Entry& e, DownloadQueue::Action action)
 {
     switch (action) {
-    case DownloadQueue::Action::Pause: return tr(Msg::QueueActionPause);
-    case DownloadQueue::Action::Resume:
-        return e.state == DownloadQueue::State::Failed ? tr(Msg::QueueActionRetry) : tr(Msg::QueueActionResume);
+    case DownloadQueue::Action::Retry: return tr(Msg::QueueActionRetry);
     case DownloadQueue::Action::DownloadNow: return tr(Msg::QueueActionDownloadNow);
     case DownloadQueue::Action::Remove: return tr(Msg::QueueActionRemove);
     }
@@ -1411,11 +1411,8 @@ void exitStore(Ui& ui)
 void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, DownloadQueue::Action action)
 {
     switch (action) {
-    case DownloadQueue::Action::Pause:
-        if (g_queue.pause(e.id) == DownloadQueue::Effect::PauseActive) Installer::pause();
-        break;
-    case DownloadQueue::Action::Resume:
-        g_queue.resume(e.id);
+    case DownloadQueue::Action::Retry:
+        g_queue.retry(e.id);
         break;
     case DownloadQueue::Action::DownloadNow:
         g_queue.downloadNow(e.id);
@@ -1431,6 +1428,15 @@ void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, DownloadQueue::Acti
         break;
     }
     Log::write("queue: %s %s", actionName(e, action), e.game.file.c_str());
+    saveQueue();
+}
+
+void setQueuePaused(bool paused)
+{
+    if (paused == g_queue.paused()) return;
+    if (!paused) g_queue.resume();
+    else if (g_queue.pause() == DownloadQueue::Effect::PauseActive) Installer::pause();
+    Log::write("queue: %s", paused ? "paused" : "resumed");
     saveQueue();
 }
 
@@ -1631,6 +1637,7 @@ WebServer::Response webQueue()
 {
     const Installer::Progress p = Installer::progress();
     WebPages::QueueView view;
+    view.paused = g_queue.paused();
     for (const DownloadQueue::Entry& e : g_queue.entries()) {
         char status[160];
         unsigned long color;
@@ -1719,6 +1726,10 @@ WebServer::Response answerWeb(Ui& ui, const WebRequest::Request& request)
     if (std::holds_alternative<WebRequest::ExitToDashboard>(request)) return webExit(ui, now);
     if (const auto* r = std::get_if<WebRequest::AddToQueue>(&request)) return webAdd(ui, *r, now);
     if (const auto* r = std::get_if<WebRequest::ChangeEntry>(&request)) return webChange(ui, *r);
+    if (const auto* r = std::get_if<WebRequest::PauseQueue>(&request)) {
+        setQueuePaused(r->paused);
+        return WebServer::Redirect{"/queue"};
+    }
     if (const auto* r = std::get_if<WebRequest::ChangeSettings>(&request)) return webChangeSettings(*r);
     return WebServer::Redirect{"/settings"};   // Login: the server thread handles it
 }
@@ -1908,6 +1919,7 @@ void __cdecl main()
                 const DownloadQueue::Entry& e = g_queue.entries()[ui.queue.selected];
                 ui.queueMenu = QueueMenu{e.id, e.state, 0};
             }
+            if ((pressed & kWhite) && !g_queue.entries().empty()) setQueuePaused(!g_queue.paused());
         } else if (ui.view == View::Network && ui.proxyPanel) {
             // Proxies: everything about the proxy in one place (search, turn on, turn off).
             if ((pressed & kA) && Route::state() != Route::State::Searching) Route::startSearch();

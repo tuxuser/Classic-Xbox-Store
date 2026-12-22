@@ -95,20 +95,30 @@ std::string catalogRows(const CatalogView& view)
 const char* actionCode(DownloadQueue::Action action)
 {
     switch (action) {
-    case DownloadQueue::Action::Pause: return "pause";
-    case DownloadQueue::Action::Resume: return "resume";
+    case DownloadQueue::Action::Retry: return "retry";
     case DownloadQueue::Action::DownloadNow: return "now";
     case DownloadQueue::Action::Remove: return "remove";
     }
     return "";
 }
 
+const char kPauseIcon[] = "M6 5h4v14H6zM14 5h4v14h-4z";
+const char kResumeIcon[] = "M8 5v14l11-7z";
+const char kRetryIcon[] = "M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z";
+
 // Inline SVG: the same on every browser, unlike emoji symbols.
+std::string iconButton(const char* kind, const std::string& value, const std::string& label, const char* path)
+{
+    const std::string text = escape(label);
+    return std::string("<button class=\"") + kind + "\"" + value + " title=\"" + text + "\" aria-label=\"" + text +
+           "\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"" +
+           path + "\"/></svg></button>";
+}
+
 const char* iconPath(DownloadQueue::Action action)
 {
     switch (action) {
-    case DownloadQueue::Action::Pause: return "M6 5h4v14H6zM14 5h4v14h-4z";
-    case DownloadQueue::Action::Resume: return "M8 5v14l11-7z";
+    case DownloadQueue::Action::Retry: return kRetryIcon;
     case DownloadQueue::Action::DownloadNow: return "M5 3h14v2H5zM12 7l-7 7h5v7h4v-7h5z";   // to the front
     case DownloadQueue::Action::Remove: return "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
     }
@@ -195,7 +205,11 @@ std::string catalog(const CatalogView& view)
 std::string queue(const QueueView& view)
 {
     if (view.rows.empty()) return paragraph(tr(Msg::WebQueueEmpty));
-    std::string html = "<table>";
+    std::string html = std::string("<form method=\"post\" action=\"") + (view.paused ? "/queue/resume" : "/queue/pause") +
+                       "\">" +
+                       iconButton("icon", "", tr(view.paused ? Msg::QueueResume : Msg::QueuePause),
+                                  view.paused ? kResumeIcon : kPauseIcon) +
+                       "</form><table>";
     for (const QueueRow& row : view.rows) {
         html += "<tr><td>" + escape(row.title) + " <span class=\"dim\">" + escape(std::string(1, row.drive)) +
                 ":</span><br><span class=\"" +
@@ -204,11 +218,10 @@ std::string queue(const QueueView& view)
         html += "</td><td class=\"acts\"><form method=\"post\" action=\"/queue/change\">" +
                 hidden("id", std::to_string(row.id.value));
         for (const QueueAction& a : row.actions) {
-            const std::string label = escape(a.label);
             const char* kind = a.action == DownloadQueue::Action::Remove ? "icon del" : "icon";
-            html += std::string("<button class=\"") + kind + "\" name=\"action\" value=\"" + actionCode(a.action) +
-                    "\" title=\"" + label + "\" aria-label=\"" + label + "\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"" +
-                    iconPath(a.action) + "\"/></svg></button> ";
+            html += iconButton(kind, std::string(" name=\"action\" value=\"") + actionCode(a.action) + "\"", a.label,
+                               iconPath(a.action)) +
+                    " ";
         }
         html += "</form></td></tr>";
     }

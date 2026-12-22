@@ -10,6 +10,7 @@ namespace DownloadQueue
 namespace
 {
 const char kHeader[] = "cxs-queue 1";
+const char kPausedLine[] = "paused";
 
 bool running(const Entry& e)
 {
@@ -27,19 +28,20 @@ std::string field(const std::string& text)
 
 const char* stateName(State state)
 {
-    switch (state) {
-    case State::Pausing:   // asked to pause: it stays paused after a restart
-    case State::Paused: return "paused";
-    case State::Failed: return "failed";
-    default: return "waiting";   // a running entry continues after a restart
-    }
+    return state == State::Failed ? "failed" : "waiting";   // a running entry continues after a restart
 }
 
-std::optional<State> parseState(const std::string& text)
+struct SavedState
 {
-    if (text == "waiting") return State::Waiting;
-    if (text == "paused") return State::Paused;
-    if (text == "failed") return State::Failed;
+    State state;
+    bool pausedAlone;   // per-entry pause of the old format: the whole queue loads paused
+};
+
+std::optional<SavedState> parseState(const std::string& text)
+{
+    if (text == "waiting") return SavedState{State::Waiting, false};
+    if (text == "paused") return SavedState{State::Waiting, true};
+    if (text == "failed") return SavedState{State::Failed, false};
     return std::nullopt;
 }
 
@@ -91,10 +93,9 @@ Entry* Queue::lookup(EntryId id)
 std::vector<Action> actions(State state)
 {
     switch (state) {
-    case State::Active: return {Action::Pause, Action::Remove};
-    case State::Waiting: return {Action::Pause, Action::DownloadNow, Action::Remove};
-    case State::Paused:
-    case State::Failed: return {Action::Resume, Action::DownloadNow, Action::Remove};
+    case State::Waiting: return {Action::DownloadNow, Action::Remove};
+    case State::Failed: return {Action::Retry, Action::DownloadNow, Action::Remove};
+    case State::Active:
     case State::Pausing: break;
     }
     return {Action::Remove};
@@ -124,22 +125,32 @@ std::optional<EntryId> Queue::add(const Catalog::Game& game, char drive)
     return id;
 }
 
-Effect Queue::pause(EntryId id)
+Effect Queue::pause()
 {
-    Entry* e = lookup(id);
-    if (!e) return Effect::None;
-    if (e->state == State::Active) {
-        e->state = State::Pausing;
-        return Effect::PauseActive;
+    m_paused = true;
+    for (Entry& e : m_entries) {
+        if (e.state == State::Active) {
+            e.state = State::Pausing;
+            return Effect::PauseActive;
+        }
     }
-    if (e->state == State::Waiting) e->state = State::Paused;
     return Effect::None;
 }
 
-bool Queue::resume(EntryId id)
+void Queue::resume()
+{
+    m_paused = false;
+}
+
+bool Queue::leads(const Entry& e) const
+{
+    return running(e) || (m_stopped && e.id == *m_stopped);
+}
+
+bool Queue::retry(EntryId id)
 {
     Entry* e = lookup(id);
-    if (!e || (e->state != State::Paused && e->state != State::Failed)) return false;
+    if (!e || e->state != State::Failed) return false;
     e->state = State::Waiting;
     e->failure.reset();
     return true;
@@ -150,7 +161,9 @@ Effect Queue::remove(EntryId id)
     const auto it = position(id);
     if (it == m_entries.end()) return Effect::None;
     const bool active = running(*it);
+    if (m_stopped && *m_stopped == id) m_stopped.reset();
     m_entries.erase(it);
+    if (m_entries.empty()) m_paused = false;   // nothing would show that later additions wait
     return active ? Effect::CancelActive : Effect::DeleteData;
 }
 
@@ -162,17 +175,18 @@ bool Queue::downloadNow(EntryId id)
     m_entries.erase(it);
     entry.state = State::Waiting;
     entry.failure.reset();
-    const auto busy = std::find_if(m_entries.begin(), m_entries.end(), running);
+    const auto busy = std::find_if(m_entries.begin(), m_entries.end(), [this](const Entry& e) { return leads(e); });
     m_entries.insert(busy == m_entries.end() ? m_entries.begin() : busy + 1, entry);
     return true;
 }
 
 std::optional<EntryId> Queue::startNext()
 {
-    if (std::any_of(m_entries.begin(), m_entries.end(), running)) return std::nullopt;
+    if (m_paused || std::any_of(m_entries.begin(), m_entries.end(), running)) return std::nullopt;
     for (Entry& e : m_entries) {
         if (e.state == State::Waiting) {
             e.state = State::Active;
+            m_stopped.reset();
             return e.id;
         }
     }
@@ -183,8 +197,15 @@ Effect Queue::finish(EntryId id, Outcome outcome)
 {
     Entry* e = lookup(id);
     if (!e) return outcome == Outcome::Paused ? Effect::DeleteData : Effect::None;
-    if (outcome == Outcome::Paused) e->state = State::Paused;
-    else remove(id);
+    if (outcome != Outcome::Paused) {
+        remove(id);
+        return Effect::None;
+    }
+    Entry entry = *e;
+    entry.state = State::Waiting;
+    m_entries.erase(position(id));
+    m_entries.insert(m_entries.begin(), entry);
+    m_stopped = id;
     return Effect::None;
 }
 
@@ -200,10 +221,11 @@ Effect Queue::fail(EntryId id, const std::string& reason)
 std::string Queue::format() const
 {
     std::string out = std::string(kHeader) + "\r\n";
+    if (m_paused) out += std::string(kPausedLine) + "\r\n";
     for (const Entry& e : m_entries)
-        if (running(e)) out += formatEntry(e);
+        if (leads(e)) out += formatEntry(e);
     for (const Entry& e : m_entries)
-        if (!running(e)) out += formatEntry(e);
+        if (!leads(e)) out += formatEntry(e);
     return out;
 }
 
@@ -215,7 +237,12 @@ std::optional<Parsed> Queue::parse(const std::string& text)
     if (lines.empty() || lines[0] != kHeader) return std::nullopt;
     Parsed result{Queue(), 0};
     Queue& q = result.queue;
-    for (size_t i = 1; i < lines.size(); ++i) {
+    size_t first = 1;
+    if (lines.size() > 1 && lines[1] == kPausedLine) {
+        q.m_paused = true;
+        first = 2;
+    }
+    for (size_t i = first; i < lines.size(); ++i) {
         if (lines[i].empty()) continue;   // the final line break
         const std::vector<std::string> f = split(lines[i], '\t');
         const auto id = f.size() == 9 ? number(f[0], 0xFFFFFFFEULL) : std::nullopt;
@@ -229,13 +256,14 @@ std::optional<Parsed> Queue::parse(const std::string& text)
             ++result.droppedLines;
             continue;
         }
-        Entry e{EntryId{static_cast<uint32_t>(*id)}, Catalog::Game{}, f[2][0], *state, std::nullopt};
+        Entry e{EntryId{static_cast<uint32_t>(*id)}, Catalog::Game{}, f[2][0], state->state, std::nullopt};
+        q.m_paused = q.m_paused || state->pausedAlone;
         e.game.collection = f[4];
         e.game.file = f[5];
         e.game.title = f[6];
         e.game.region = f[7];
         e.game.size = static_cast<long long>(*size);
-        if (*state == State::Failed) e.failure = f[8];
+        if (state->state == State::Failed) e.failure = f[8];
         q.m_entries.push_back(e);
         if (e.id.value >= q.m_nextId) q.m_nextId = e.id.value + 1;
     }

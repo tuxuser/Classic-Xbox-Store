@@ -95,14 +95,19 @@ static void queue_entries()
     WebPages::QueueView view;
     view.rows = {
         {DownloadQueue::EntryId{3}, "Halo 2", 'F', "Downloading 45%  -  2.4 MB/s", false, 0.45,
-         {{DownloadQueue::Action::Pause, "Pause"}, {DownloadQueue::Action::Remove, "Remove"}}},
+         {{DownloadQueue::Action::Remove, "Remove"}}},
         {DownloadQueue::EntryId{5}, "Fable", 'G', "Pausing", false, 0.5, {{DownloadQueue::Action::Remove, "Remove"}}},
         {DownloadQueue::EntryId{4}, "Blinx", 'E', "<no route>", true, std::nullopt,
-         {{DownloadQueue::Action::Resume, "Try again"}, {DownloadQueue::Action::DownloadNow, "Download now"},
+         {{DownloadQueue::Action::Retry, "Try again"}, {DownloadQueue::Action::DownloadNow, "Download now"},
           {DownloadQueue::Action::Remove, "Remove"}}},
     };
     view.details = {"Route: direct"};
     snapshot("queue", WebPages::queue(view));
+    view.paused = true;
+    view.rows = {{DownloadQueue::EntryId{3}, "Halo 2", 'F', "Paused", false, std::nullopt,
+                  {{DownloadQueue::Action::DownloadNow, "Download now"}, {DownloadQueue::Action::Remove, "Remove"}}}};
+    view.details.clear();
+    snapshot("queue_paused", WebPages::queue(view));
     snapshot("queue_empty", WebPages::queue(WebPages::QueueView()));
 }
 

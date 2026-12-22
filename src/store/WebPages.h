@@ -82,6 +82,7 @@ struct QueueRow
 
 struct QueueView
 {
+    bool paused = false;
     std::vector<QueueRow> rows;
     std::vector<std::string> details;   // where the time of the running download goes
 };

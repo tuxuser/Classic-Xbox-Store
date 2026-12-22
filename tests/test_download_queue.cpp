@@ -107,20 +107,76 @@ static void failure_keeps_the_entry_with_its_reason()
     CHECK(starts(q, b));   // the queue goes on
 }
 
-static void pausing_the_active_entry_stops_it_and_the_queue_goes_on()
+static void pausing_stops_the_running_entry_and_starts_nothing()
+{
+    Queue q;
+    const EntryId a = added(q, "A");
+    added(q, "B");
+    q.startNext();
+    CHECK(q.pause() == Effect::PauseActive);
+    CHECK(q.paused());
+    CHECK(hasState(q, a, State::Pausing));
+    CHECK(!q.downloadNow(a));
+    CHECK(!q.startNext());   // still running until the installer reports
+    q.finish(a, Outcome::Paused);
+    CHECK(hasState(q, a, State::Waiting));
+    CHECK(!q.startNext());   // paused: nothing starts
+}
+
+static void resuming_continues_the_paused_entry_first()
+{
+    Queue q;
+    const EntryId a = added(q, "A");
+    added(q, "B");
+    q.startNext();
+    q.pause();
+    q.finish(a, Outcome::Paused);
+    q.resume();
+    CHECK(!q.paused());
+    CHECK(starts(q, a));
+}
+
+static void the_paused_entry_stays_first_in_line()
+{
+    Queue q;
+    const EntryId a = added(q, "A");
+    const EntryId b = added(q, "B");
+    const EntryId c = added(q, "C");
+    q.startNext();
+    q.fail(a, "x");
+    q.startNext();   // B
+    q.pause();
+    q.finish(b, Outcome::Paused);
+    q.retry(a);
+    q.downloadNow(c);
+    CHECK(titles(q) == "B C A ");
+    CHECK(titles(parsed(q.format())) == "B C A ");
+    q.resume();
+    CHECK(starts(q, b));
+}
+
+static void an_emptied_queue_is_no_longer_paused()
 {
     Queue q;
     const EntryId a = added(q, "A");
     const EntryId b = added(q, "B");
     q.startNext();
-    CHECK(q.pause(a) == Effect::PauseActive);
-    CHECK(hasState(q, a, State::Pausing));
-    CHECK(!q.resume(a));
-    CHECK(!q.downloadNow(a));
-    CHECK(!q.startNext());   // still running until the installer reports
-    q.finish(a, Outcome::Paused);
-    CHECK(hasState(q, a, State::Paused));
-    CHECK(starts(q, b));
+    q.pause();
+    q.remove(b);
+    q.finish(a, Outcome::Done);
+    CHECK(!q.paused());
+    added(q, "C");
+    CHECK(q.startNext());
+}
+
+static void pausing_an_idle_queue_has_nothing_to_stop()
+{
+    Queue q;
+    added(q, "A");
+    CHECK(q.pause() == Effect::None);
+    CHECK(!q.startNext());
+    q.resume();
+    CHECK(q.startNext());
 }
 
 static void a_pausing_entry_can_still_finish_or_fail()
@@ -129,44 +185,24 @@ static void a_pausing_entry_can_still_finish_or_fail()
     const EntryId a = added(q, "A");
     const EntryId b = added(q, "B");
     q.startNext();
-    q.pause(a);
+    q.pause();
     q.finish(a, Outcome::Done);   // it completed before it could stop
     CHECK(titles(q) == "B ");
+    q.resume();
     q.startNext();
-    q.pause(b);
+    q.pause();
     q.fail(b, "disk full");
     CHECK(hasState(q, b, State::Failed));
 }
 
-static void pausing_a_waiting_entry_skips_it()
-{
-    Queue q;
-    const EntryId a = added(q, "A");
-    const EntryId b = added(q, "B");
-    CHECK(q.pause(a) == Effect::None);
-    CHECK(hasState(q, a, State::Paused));
-    CHECK(starts(q, b));
-}
-
-static void resume_puts_the_entry_back_in_line()
-{
-    Queue q;
-    const EntryId a = added(q, "A");
-    added(q, "B");
-    q.pause(a);
-    CHECK(q.resume(a));
-    CHECK(hasState(q, a, State::Waiting));
-    CHECK(starts(q, a));
-    CHECK(!q.resume(a));   // active: nothing to resume
-}
-
-static void resume_retries_a_failed_entry()
+static void retry_puts_a_failed_entry_back_in_line()
 {
     Queue q;
     const EntryId a = added(q, "A");
     q.startNext();
+    CHECK(!q.retry(a));   // active: nothing to retry
     q.fail(a, "x");
-    CHECK(q.resume(a));
+    CHECK(q.retry(a));
     CHECK(!q.find(a)->failure);
     CHECK(starts(q, a));
 }
@@ -180,20 +216,19 @@ static void download_now_moves_the_entry_behind_the_running_one()
     q.startNext();
     CHECK(q.downloadNow(c));
     CHECK(titles(q) == "A* C B ");
-    q.pause(a);   // pausing: still running
+    q.pause();   // pausing: still running
     CHECK(q.downloadNow(b));
+    q.finish(a, Outcome::Paused);
     CHECK(titles(q) == "A B C ");
 }
 
-static void download_now_wakes_a_paused_or_failed_entry()
+static void download_now_wakes_a_failed_entry()
 {
     Queue q;
     added(q, "A");
     const EntryId b = added(q, "B");
-    q.pause(b);
-    CHECK(q.downloadNow(b));
-    CHECK(hasState(q, b, State::Waiting));
-    CHECK(starts(q, b));
+    q.downloadNow(b);
+    q.startNext();
     q.fail(b, "x");
     CHECK(q.downloadNow(b));
     CHECK(!q.find(b)->failure);
@@ -207,7 +242,7 @@ static void remove_tells_what_to_clean_up()
     const EntryId b = added(q, "B");
     const EntryId c = added(q, "C");
     q.startNext();
-    q.pause(c);
+    q.fail(c, "x");
     CHECK(q.remove(a) == Effect::CancelActive);
     CHECK(q.remove(c) == Effect::DeleteData);
     CHECK(q.remove(b) == Effect::DeleteData);   // a waiting entry may hold data from an earlier pause
@@ -220,7 +255,7 @@ static void removing_a_pausing_entry_cancels_it()
     Queue q;
     const EntryId a = added(q, "A");
     q.startNext();
-    q.pause(a);
+    q.pause();
     CHECK(q.remove(a) == Effect::CancelActive);
 }
 
@@ -244,12 +279,12 @@ static void saves_and_restores_the_queue()
     const auto jade = q.add(game("Jade Empire"), 'E');
     q.add(game("Fable"), 'G');
     q.startNext();
-    q.pause(jade.value_or(EntryId{0}));
+    q.fail(jade.value_or(EntryId{0}), "no space on E:");
     added(q, "Ninja\tGaiden\r\n");
     const std::string text = q.format();
     CHECK(text == "cxs-queue 1\r\n"
                   "1\twaiting\tF\t6000000000\tmicrosoft_xbox_h\tHalo (USA).zip\tHalo\tUSA\t\r\n"
-                  "2\tpaused\tE\t6000000000\tmicrosoft_xbox_h\tJade Empire (USA).zip\tJade Empire\tUSA\t\r\n"
+                  "2\tfailed\tE\t6000000000\tmicrosoft_xbox_h\tJade Empire (USA).zip\tJade Empire\tUSA\tno space on E:\r\n"
                   "3\twaiting\tG\t6000000000\tmicrosoft_xbox_h\tFable (USA).zip\tFable\tUSA\t\r\n"
                   "4\twaiting\tF\t6000000000\tmicrosoft_xbox_h\tNinja Gaiden   (USA).zip\tNinja Gaiden  \tUSA\t\r\n");
     const auto restored = Queue::parse(text);
@@ -264,26 +299,36 @@ static void saves_and_restores_the_queue()
 static void the_running_entry_is_saved_first()
 {
     Queue q;
-    const EntryId a = added(q, "A");
+    added(q, "A");
     const EntryId b = added(q, "B");
     added(q, "C");
-    q.pause(a);
+    q.downloadNow(b);
     q.startNext();   // B
-    q.resume(a);     // A is back in line, ahead of B
+    q.downloadNow(EntryId{3});   // C goes behind B, ahead of A
     Queue r = parsed(q.format());
-    CHECK(titles(r) == "B A C ");
+    CHECK(titles(r) == "B C A ");
     CHECK(starts(r, b));
 }
 
-static void a_pausing_entry_is_saved_paused()
+static void a_paused_queue_stays_paused_after_a_restart()
 {
     Queue q;
     const EntryId a = added(q, "A");
     q.startNext();
-    q.pause(a);
-    Queue r = parsed(q.format());
-    CHECK(hasState(r, a, State::Paused));
+    q.pause();
+    const std::string text = q.format();
+    CHECK(text == "cxs-queue 1\r\npaused\r\n1\twaiting\tF\t6000000000\tmicrosoft_xbox_h\tA (USA).zip\tA\tUSA\t\r\n");
+    Queue r = parsed(text);
+    CHECK(r.paused());
+    CHECK(hasState(r, a, State::Waiting));
     CHECK(!r.startNext());
+}
+
+static void entries_paused_one_by_one_load_into_a_paused_queue()
+{
+    const auto result = Queue::parse("cxs-queue 1\r\n1\tpaused\tF\t1\tc\tA.zip\tA\tUSA\t\r\n");
+    CHECK(result && result->droppedLines == 0);
+    CHECK(result && result->queue.paused() && result->queue.entries()[0].state == State::Waiting);
 }
 
 static void restores_failure_reasons()
@@ -334,7 +379,7 @@ static void counts_the_work_left()
     added(q, "B");
     const EntryId c = added(q, "C");
     q.startNext();
-    q.pause(c);
+    q.fail(c, "x");
     // The running entry and B count as games; only B's ZIP is still waiting.
     CHECK(q.pending().games == 2);
     CHECK(q.pending().waitingZipBytes == 6000000000LL);
@@ -346,13 +391,10 @@ static void offers_the_actions_of_each_state()
 {
     using DownloadQueue::Action;
     using DownloadQueue::State;
-    CHECK(DownloadQueue::actions(State::Active) == (std::vector<Action>{Action::Pause, Action::Remove}));
-    CHECK(DownloadQueue::actions(State::Waiting) ==
-          (std::vector<Action>{Action::Pause, Action::DownloadNow, Action::Remove}));
-    CHECK(DownloadQueue::actions(State::Paused) ==
-          (std::vector<Action>{Action::Resume, Action::DownloadNow, Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Active) == (std::vector<Action>{Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Waiting) == (std::vector<Action>{Action::DownloadNow, Action::Remove}));
     CHECK(DownloadQueue::actions(State::Failed) ==
-          (std::vector<Action>{Action::Resume, Action::DownloadNow, Action::Remove}));
+          (std::vector<Action>{Action::Retry, Action::DownloadNow, Action::Remove}));
     CHECK(DownloadQueue::actions(State::Pausing) == (std::vector<Action>{Action::Remove}));
 }
 
@@ -364,19 +406,22 @@ int main()
     starts_the_first_waiting_entry_one_at_a_time();
     finished_entries_leave_the_queue();
     failure_keeps_the_entry_with_its_reason();
-    pausing_the_active_entry_stops_it_and_the_queue_goes_on();
+    pausing_stops_the_running_entry_and_starts_nothing();
+    resuming_continues_the_paused_entry_first();
+    the_paused_entry_stays_first_in_line();
+    an_emptied_queue_is_no_longer_paused();
+    pausing_an_idle_queue_has_nothing_to_stop();
     a_pausing_entry_can_still_finish_or_fail();
-    pausing_a_waiting_entry_skips_it();
-    resume_puts_the_entry_back_in_line();
-    resume_retries_a_failed_entry();
+    retry_puts_a_failed_entry_back_in_line();
     download_now_moves_the_entry_behind_the_running_one();
-    download_now_wakes_a_paused_or_failed_entry();
+    download_now_wakes_a_failed_entry();
     remove_tells_what_to_clean_up();
     removing_a_pausing_entry_cancels_it();
     late_reports_for_removed_entries_delete_kept_data();
     saves_and_restores_the_queue();
     the_running_entry_is_saved_first();
-    a_pausing_entry_is_saved_paused();
+    a_paused_queue_stays_paused_after_a_restart();
+    entries_paused_one_by_one_load_into_a_paused_queue();
     restores_failure_reasons();
     accepts_unix_line_endings();
     counts_damaged_lines();
